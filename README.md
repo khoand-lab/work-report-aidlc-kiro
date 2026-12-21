@@ -1,0 +1,97 @@
+# kiro-work-report
+
+Skill `/work-report` cho Kiro IDE: báo cáo tiến độ và kết quả công việc gửi manager cho
+một project chạy AWS AI-DLC. Báo cáo gồm thời gian làm việc thực tế theo phase, stage và
+từng ngày, trạng thái hiện tại và các con số kết quả. Xuất được ba dạng: Markdown trong
+chat, dashboard HTML có biểu đồ, và PDF khổ A4. Dùng được ở mọi workspace sau khi cài một lần.
+
+## Cài đặt
+
+Yêu cầu:
+
+- Kiro IDE.
+- Windows PowerShell 5.1 trở lên (macOS/Linux cần PowerShell 7, `pwsh`).
+- Để xuất PDF: Microsoft Edge hoặc Google Chrome (Windows có sẵn Edge).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+```
+
+Trên Windows có thể bấm đúp vào `install.cmd` thay cho lệnh trên. Từ cmd thì chạy
+`install.cmd` (gỡ: `install.cmd -Uninstall`).
+
+Cả hai cách đều chép `skill/work-report` vào `~/.kiro/skills/work-report`. Chạy lại để
+cập nhật bản mới. Gỡ bằng `install.ps1 -Uninstall`.
+
+## Sử dụng
+
+Trong Kiro IDE, mở một phiên chat mới ở project AI-DLC cần báo cáo rồi gõ:
+
+| Lệnh | Kết quả |
+|---|---|
+| `/work-report` | Báo cáo toàn bộ dự án trong chat, kèm đoạn tóm tắt cho manager |
+| `/work-report xuất PDF` | Thêm dashboard HTML và PDF trong thư mục `reports/` của project |
+| `/work-report tháng 11` | Chỉ kỳ đó (agent quy đổi ra `-From`/`-To`) |
+| `/work-report 261005-room-booking` | Chỉ một intent |
+| `/work-report nghỉ quá 15 phút thì không tính` | Đổi ngưỡng nghỉ (mặc định 30 phút) |
+
+Chạy trực tiếp không qua chat:
+
+```powershell
+$s = "$env:USERPROFILE\.kiro\skills\work-report\scripts"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$s\work-report.ps1" -ProjectRoot "D:\projects\my-app" -DataFile "$env:TEMP\work-report-data.json"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$s\render-dashboard.ps1" -DataFile "$env:TEMP\work-report-data.json" -HtmlFile "D:\reports\dashboard.html" -PdfFile "D:\reports\dashboard.pdf"
+```
+
+Tham số của `work-report.ps1`: `-ProjectRoot` (mặc định thư mục hiện tại), `-Intent`,
+`-From`/`-To` (`yyyy-MM-dd`, tính cả hai đầu), `-IdleMinutes` (mặc định 30), `-TimeZone`
+(ID Windows hoặc IANA phổ biến), `-OutFile` (ghi Markdown), `-DataFile` (ghi số liệu JSON
+cho dashboard), `-NoKiroSessions`, `-SessionsDir` (mặc định `~/.kiro/sessions`).
+
+Tham số của `render-dashboard.ps1`: `-DataFile` (bắt buộc), `-HtmlFile`, `-PdfFile`,
+`-SummaryFile` (Markdown gạch đầu dòng cho mục "Tóm tắt cho manager"), `-Browser`
+(đường dẫn Edge/Chrome nếu không tự tìm được).
+
+## Nội dung báo cáo
+
+- Khoảng thời gian từ ngày đến ngày, số ngày lịch, số ngày có làm việc.
+- Tổng thời gian làm việc thực tế, tách phần có người tương tác và phần AI tự chạy.
+- Trạng thái hiện tại từ `aidlc-state.md`: số stage đã xong trên kế hoạch, stage bị bỏ
+  qua, phase và stage hiện tại, bước tiếp theo.
+- Bảng theo phase và theo stage: từ ngày, đến ngày, số ngày làm việc, thời gian, tỷ lệ,
+  số vòng sửa ở approval gate.
+- Bảng theo ngày: giờ bắt đầu, giờ kết thúc, số phiên, thời gian, các stage chính.
+- Kết quả: stage xong, lần duyệt gate, câu hỏi đã trả lời, quyết định, unit đã code, Bolt, artifact.
+
+Dashboard HTML có thêm thẻ KPI, biểu đồ tròn theo phase, thanh theo stage, timeline stage
+theo lịch và cột theo ngày kèm đường lũy kế. Biểu đồ vẽ bằng SVG ngay trong file: không
+cần internet, không chạy JavaScript.
+
+## Cách tính
+
+Dữ liệu lấy từ ba nguồn trên máy, chỉ đọc:
+
+1. Audit log AI-DLC của mọi intent: `aidlc/spaces/<space>/intents/<intent>/audit/*.md`.
+2. Lịch sử phiên Kiro trong `~/.kiro/sessions`: mỗi tin nhắn, tool call, kết quả tool đều
+   có timestamp. Phiên được gán cho project theo `rootPaths` trong `session.json`.
+3. `aidlc-state.md` của từng intent cho trạng thái hiện tại.
+
+Kiro không ghi lúc một phiên chat kết thúc, nên script lấy mọi mốc hoạt động có thật và
+chỉ tính khoảng giữa hai mốc liên tiếp cách nhau không quá `-IdleMinutes` phút. Khoảng
+nghỉ dài hơn (qua đêm, ngày không làm, phiên chat mở mà không dùng) bị bỏ. Mỗi khoảng
+thuộc stage mà workflow chính đang ở lúc đó (theo `STAGE_STARTED` gần nhất). Agent chạy
+song song chỉ tính một lần theo đồng hồ thực.
+
+"Có người" là phần thời gian trong vòng `-IdleMinutes` phút trước hoặc sau một lời nhắn
+của người dùng. Phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài).
+
+## Hạn chế
+
+- Thời gian là ước lượng từ các mốc hoạt động, không phải chấm công.
+- Lượt chạy lẻ một stage (`--single`) được tính vào stage mà workflow chính đang ở.
+- Chỉ đếm được các phiên còn trong `~/.kiro/sessions` của máy đang chạy. Nếu lịch sử
+  bị xóa, báo cáo có dòng cảnh báo và thời gian có thể thấp hơn thực tế.
+- Script đọc định dạng nội bộ của Kiro, không phải API chính thức. Một bản cập nhật
+  Kiro có thể làm script đọc sai; khi đó dùng `-NoKiroSessions` để chỉ dựa vào audit.
+- Bước tính số liệu mất 1–3 phút khi lịch sử phiên lớn.
+- Script chỉ đọc project. Nó chỉ ghi file khi có `-OutFile`, `-DataFile`, `-HtmlFile` hoặc `-PdfFile`.
