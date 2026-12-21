@@ -457,7 +457,7 @@ if ($total -gt 0) {
 
 # Cách tính
 W "<section class='card notes'><h2 style='color:var(--ink)'>Cách tính</h2><ul>"
-W "<li>Chỉ tính khoảng giữa hai hoạt động liên tiếp (sự kiện audit AI-DLC, tin nhắn và lệnh tool trong phiên chat Kiro) cách nhau không quá $($d.idleMinutes) phút. Khoảng nghỉ dài hơn (qua đêm, ngày không làm, phiên chat mở mà không dùng) bị bỏ.</li>"
+W "<li>Chỉ tính khoảng giữa hai hoạt động liên tiếp (sự kiện audit AI-DLC, tin nhắn và lệnh tool trong phiên chat Kiro hoặc Claude Code) cách nhau không quá $($d.idleMinutes) phút. Khoảng nghỉ dài hơn (qua đêm, ngày không làm, phiên chat mở mà không dùng) bị bỏ.</li>"
 W "<li>Thời gian thuộc stage mà workflow chính đang ở lúc đó. Agent chạy song song chỉ tính một lần theo đồng hồ thực.</li>"
 W "<li>&quot;Có người&quot; là phần thời gian trong vòng $($d.idleMinutes) phút trước hoặc sau một lời nhắn của người dùng; phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài). Một ngày trên 12 giờ thường do AI chạy qua đêm.</li>"
 W "<li>&quot;Phiên&quot; là một chuỗi hoạt động liền nhau. &quot;Vòng sửa&quot; là số lần stage bị yêu cầu sửa ở approval gate.</li>"

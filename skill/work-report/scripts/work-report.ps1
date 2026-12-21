@@ -7,10 +7,12 @@
     1. Audit log AI-DLC của mọi intent (aidlc/spaces/<space>/intents/<intent>/audit/*.md).
     2. Lịch sử phiên Kiro của project (~/.kiro/sessions/<hash>/<sess>/messages.jsonl và
        sub-executions/*.jsonl): mỗi dòng (tin nhắn, tool call, kết quả tool) có timestamp.
-    3. aidlc-state.md của từng intent: trạng thái hiện tại.
+    3. Lịch sử phiên Claude Code của project (~/.claude/projects/<đường-dẫn-mã-hóa>/*.jsonl
+       và <sess>/subagents/*.jsonl), cùng cách đọc như phiên Kiro.
+    4. aidlc-state.md của từng intent: trạng thái hiện tại.
 
   Cách tính thời gian làm việc thực tế:
-    - Mọi timestamp hoạt động (sự kiện audit + dòng phiên Kiro) được xếp theo thời gian.
+    - Mọi timestamp hoạt động (sự kiện audit + dòng phiên Kiro/Claude Code) được xếp theo thời gian.
     - Hai hoạt động liên tiếp cách nhau không quá -IdleMinutes thì khoảng giữa chúng được
       tính là thời gian làm việc. Khoảng lớn hơn bị bỏ: nghỉ, qua đêm, ngày không làm, hoặc
       phiên chat mở nhưng không dùng.
@@ -44,7 +46,13 @@
   Thư mục lịch sử phiên Kiro. Mặc định ~/.kiro/sessions.
 
 .PARAMETER NoKiroSessions
-  Chỉ dùng audit log, không đọc lịch sử phiên Kiro.
+  Không đọc lịch sử phiên Kiro.
+
+.PARAMETER ClaudeProjectsDir
+  Thư mục lịch sử phiên Claude Code. Mặc định ~/.claude/projects.
+
+.PARAMETER NoClaudeSessions
+  Không đọc lịch sử phiên Claude Code. Dùng cùng -NoKiroSessions để chỉ dựa vào audit log.
 
 .PARAMETER OutFile
   Ghi báo cáo Markdown ra file (UTF-8), ngoài việc in ra màn hình.
@@ -68,6 +76,8 @@ param(
   [string]$TimeZone,
   [string]$SessionsDir,
   [switch]$NoKiroSessions,
+  [string]$ClaudeProjectsDir,
+  [switch]$NoClaudeSessions,
   [string]$OutFile,
   [string]$DataFile
 )
@@ -81,8 +91,13 @@ $OUTSIDE = '(ngoài workflow)'
 $PHASE_ORDER = @('initialization', 'ideation', 'inception', 'construction', 'operation', $OUTSIDE)
 
 if ($IdleMinutes -lt 1) { throw '-IdleMinutes phải lớn hơn 0.' }
-if (-not $SessionsDir) {
-  $SessionsDir = Join-Path (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.kiro') 'sessions'
+$userHome = [Environment]::GetFolderPath('UserProfile')
+if (-not $userHome) { $userHome = $HOME }
+if (-not $SessionsDir) { $SessionsDir = Join-Path (Join-Path $userHome '.kiro') 'sessions' }
+if (-not $ClaudeProjectsDir) {
+  $cfg = $env:CLAUDE_CONFIG_DIR
+  if (-not $cfg) { $cfg = Join-Path $userHome '.claude' }
+  $ClaudeProjectsDir = Join-Path $cfg 'projects'
 }
 if (-not (Test-Path $ProjectRoot)) { throw "Không tìm thấy project: $ProjectRoot" }
 $ProjectRoot = (Resolve-Path $ProjectRoot).Path.TrimEnd('\', '/')
@@ -261,7 +276,7 @@ foreach ($e in $allEvents) {
   if ($key -ne $lastKey) { $ctxTicks.Add($e.Ticks); $ctxIntent.Add($lab); $ctxStage.Add($stage); $lastKey = $key }
 }
 
-# --- Hoạt động: audit + phiên Kiro --------------------------------------------
+# --- Hoạt động: audit + phiên Kiro + phiên Claude Code ------------------------
 # Mốc có người: lời nhắn người dùng gõ (HUMAN_TURN không phải do host tự sinh, và
 # tin nhắn "user" trong messages.jsonl chính của phiên Kiro).
 $activity = New-Object System.Collections.Generic.List[long]
@@ -310,6 +325,63 @@ if (-not $NoKiroSessions -and (Test-Path $SessionsDir)) {
     }
   }
 }
+
+# Phiên Claude Code: ~/.claude/projects/<cwd mã hóa>/<sess>.jsonl và <sess>/subagents/*.jsonl.
+# Thư mục được gán cho project theo trường "cwd" ghi trong dòng phiên (nằm trong ProjectRoot,
+# kể cả worktree con), không chỉ theo tên thư mục, để không lẫn project có tên gần giống.
+$claudeSessions = 0; $claudeFirst = [long]::MaxValue
+$ccTsRe = [regex]'"uuid":"[0-9a-fA-F-]{36}","timestamp":"([^"]+)"'
+$ccTsAnyRe = [regex]'"timestamp":"(\d{4}-\d\d-\d\dT[0-9:.]+Z?)"'
+$ccCwdRe = [regex]'"cwd":"((?:[^"\\]|\\.)*)"'
+$ccHumanRe = [regex]'"message":\{"role":"user","content":"(.{0,20})'
+function Test-ClaudeDirBelongs([string]$dir, [string]$rootNorm) {
+  $files = @(Get-ChildItem $dir -Filter '*.jsonl' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+  foreach ($f in $files) {
+    $n = 0
+    foreach ($line in [IO.File]::ReadLines($f.FullName, $utf8)) {
+      $n++; if ($n -gt 200) { break }
+      $m = $ccCwdRe.Match($line)
+      if (-not $m.Success) { continue }
+      try { $cwd = [string](ConvertFrom-Json ('"' + $m.Groups[1].Value + '"')) } catch { break }
+      $cn = ConvertTo-NormalPath $cwd
+      return ($cn -eq $rootNorm -or $cn.StartsWith($rootNorm + '/'))
+    }
+  }
+  return $false
+}
+if (-not $NoClaudeSessions -and (Test-Path $ClaudeProjectsDir)) {
+  $rootNorm = ConvertTo-NormalPath $ProjectRoot
+  foreach ($pd in (Get-ChildItem $ClaudeProjectsDir -Directory -ErrorAction SilentlyContinue)) {
+    if (-not (Test-ClaudeDirBelongs $pd.FullName $rootNorm)) { continue }
+    $mains = @(Get-ChildItem $pd.FullName -Filter '*.jsonl' -File -ErrorAction SilentlyContinue)
+    $claudeSessions += $mains.Count
+    $files = @($mains | Select-Object -ExpandProperty FullName)
+    $files += @(Get-ChildItem $pd.FullName -Recurse -Filter '*.jsonl' -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.DirectoryName -ne $pd.FullName } | Select-Object -ExpandProperty FullName)
+    foreach ($file in $files) {
+      $isMain = ([IO.Path]::GetDirectoryName($file) -eq $pd.FullName)
+      foreach ($line in [IO.File]::ReadLines($file, $utf8)) {
+        if (-not $line.Contains('"timestamp":"')) { continue }
+        $m = $ccTsRe.Match($line)
+        if (-not $m.Success) { $m = $ccTsAnyRe.Match($line) }
+        if (-not $m.Success) { continue }
+        try { $t = ConvertTo-UtcTicks $m.Groups[1].Value } catch { continue }
+        $activity.Add($t)
+        if ($t -lt $claudeFirst) { $claudeFirst = $t }
+        # Lời nhắn người dùng gõ: dòng "user" của phiên chính, không phải kết quả tool hay
+        # tin nhắn hệ thống tự chèn (isMeta).
+        if ($isMain -and $line.Contains('"type":"user"') -and $line.Contains('"isSidechain":false') -and -not $line.Contains('"isMeta":true')) {
+          # Bỏ thông báo hệ thống dạng thẻ (<task-notification>, <local-command-stdout>...);
+          # giữ lệnh slash người dùng gõ (<command-message>/<command-name>).
+          $cm = $ccHumanRe.Match($line)
+          $sys = ($cm.Success -and $cm.Groups[1].Value.StartsWith('<') -and -not $cm.Groups[1].Value.StartsWith('<command-'))
+          if (-not $sys -and ($line.Contains('"origin":{"kind":"human"') -or $cm.Success)) { $humanList.Add($t) }
+        }
+      }
+    }
+  }
+}
+$sessFirst = [Math]::Min($kiroFirst, $claudeFirst)
 $act = $activity.ToArray()
 [Array]::Sort($act)
 $hum = $humanList.ToArray()
@@ -606,13 +678,20 @@ Add-Line '## Cách tính'
 Add-Line ''
 Add-Line "- Chỉ tính khoảng giữa hai hoạt động liên tiếp cách nhau không quá $IdleMinutes phút. Khoảng nghỉ dài hơn (qua đêm, ngày không làm, phiên chat mở mà không dùng) bị bỏ."
 $src = "$($allEvents.Count) sự kiện audit AI-DLC"
-if (-not $NoKiroSessions) { $src += " và các tin nhắn, lệnh tool trong $kiroSessions phiên chat Kiro của project" }
+$harn = New-Object System.Collections.Generic.List[string]
+if (-not $NoKiroSessions -and $kiroSessions -gt 0) { $harn.Add("$kiroSessions phiên Kiro") }
+if (-not $NoClaudeSessions -and $claudeSessions -gt 0) { $harn.Add("$claudeSessions phiên Claude Code") }
+if ($harn.Count -gt 0) { $src += " và các tin nhắn, lệnh tool trong " + [string]::Join(', ', $harn.ToArray()) + " của project" }
 Add-Line "- Hoạt động gồm $src."
 Add-Line '- Thời gian thuộc stage mà workflow chính đang ở lúc đó (theo sự kiện STAGE_STARTED gần nhất). Agent chạy song song chỉ tính một lần theo đồng hồ thực.'
 Add-Line "- `"Có người`" là phần thời gian trong vòng $IdleMinutes phút trước hoặc sau một lời nhắn của người dùng; phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài)."
 Add-Line '- "Phiên" là một chuỗi hoạt động liền nhau. "Vòng sửa" là số lần stage bị yêu cầu sửa ở approval gate.'
-if (-not $NoKiroSessions -and $kiroFirst -ne [long]::MaxValue -and $allEvents[0].Ticks -lt $kiroFirst) {
-  Add-Line ("- Lưu ý: lịch sử phiên Kiro trên máy này chỉ còn từ {0}; trước đó chỉ dựa vào audit nên thời gian có thể thấp hơn thực tế." -f (Format-Date $kiroFirst))
+if ($sessFirst -eq [long]::MaxValue) {
+  if (-not ($NoKiroSessions -and $NoClaudeSessions)) {
+    Add-Line '- Lưu ý: không thấy lịch sử phiên Kiro hay Claude Code nào của project trên máy này; thời gian chỉ dựa vào audit nên có thể thấp hơn thực tế.'
+  }
+} elseif ($allEvents[0].Ticks -lt $sessFirst) {
+  Add-Line ("- Lưu ý: lịch sử phiên chat trên máy này chỉ còn từ {0}; trước đó chỉ dựa vào audit nên thời gian có thể thấp hơn thực tế." -f (Format-Date $sessFirst))
 }
 
 # --- Dữ liệu cho dashboard (-DataFile) ---------------------------------------

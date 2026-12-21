@@ -1,15 +1,16 @@
 # kiro-work-report
 
-Skill `/work-report` cho Kiro IDE: báo cáo tiến độ và kết quả công việc gửi manager cho
-một project chạy AWS AI-DLC. Báo cáo gồm thời gian làm việc thực tế theo phase, stage và
-từng ngày, trạng thái hiện tại và các con số kết quả. Xuất được ba dạng: Markdown trong
-chat, dashboard HTML có biểu đồ, và PDF khổ A4. Dùng được ở mọi workspace sau khi cài một lần.
+Skill `/work-report` cho Kiro IDE và Claude Code: báo cáo tiến độ và kết quả công việc gửi
+manager cho một project chạy AWS AI-DLC. Báo cáo gồm thời gian làm việc thực tế theo phase,
+stage và từng ngày, trạng thái hiện tại và các con số kết quả. Xuất được ba dạng: Markdown
+trong chat, dashboard HTML có biểu đồ, và PDF khổ A4. Dùng được ở mọi workspace sau khi cài
+một lần. Project chạy xen kẽ Kiro và Claude Code được tính gộp thời gian của cả hai.
 
 ## Cài đặt
 
 Yêu cầu:
 
-- Kiro IDE.
+- Kiro IDE và/hoặc Claude Code.
 - Windows PowerShell 5.1 trở lên (macOS/Linux cần PowerShell 7, `pwsh`).
 - Để xuất PDF: Microsoft Edge hoặc Google Chrome (Windows có sẵn Edge).
 
@@ -17,15 +18,25 @@ Yêu cầu:
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 ```
 
-Trên Windows có thể bấm đúp vào `install.cmd` thay cho lệnh trên. Từ cmd thì chạy
-`install.cmd` (gỡ: `install.cmd -Uninstall`).
+Trên Windows có thể bấm đúp vào `install.cmd` thay cho lệnh trên. macOS/Linux:
+`pwsh -NoProfile -File install.ps1`.
 
-Cả hai cách đều chép `skill/work-report` vào `~/.kiro/skills/work-report`. Chạy lại để
-cập nhật bản mới. Gỡ bằng `install.ps1 -Uninstall`.
+Mặc định installer cài cho mọi công cụ đã có trên máy (nhận ra qua thư mục `~/.kiro` và
+`~/.claude`):
+
+| Công cụ | Thư mục cài |
+|---|---|
+| Kiro IDE | `~/.kiro/skills/work-report` |
+| Claude Code | `~/.claude/skills/work-report` (hoặc `$CLAUDE_CONFIG_DIR/skills/work-report`) |
+
+Chỉ cài cho một công cụ: `install.ps1 -Target kiro` hoặc `install.ps1 -Target claude`
+(`-Target all` để cài cả hai dù chưa có thư mục). Chạy lại để cập nhật bản mới. Gỡ bằng
+`install.ps1 -Uninstall` (gỡ ở mọi nơi đang có) hoặc kèm `-Target`.
 
 ## Sử dụng
 
-Trong Kiro IDE, mở một phiên chat mới ở project AI-DLC cần báo cáo rồi gõ:
+Mở một phiên chat mới (Kiro IDE) hoặc phiên Claude Code mới ở project AI-DLC cần báo cáo
+rồi gõ:
 
 | Lệnh | Kết quả |
 |---|---|
@@ -35,7 +46,7 @@ Trong Kiro IDE, mở một phiên chat mới ở project AI-DLC cần báo cáo 
 | `/work-report 261005-room-booking` | Chỉ một intent |
 | `/work-report nghỉ quá 15 phút thì không tính` | Đổi ngưỡng nghỉ (mặc định 30 phút) |
 
-Chạy trực tiếp không qua chat:
+Chạy trực tiếp không qua chat (Windows, bản cài cho Kiro):
 
 ```powershell
 $s = "$env:USERPROFILE\.kiro\skills\work-report\scripts"
@@ -46,7 +57,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$s\render-dashboard.ps1" -D
 Tham số của `work-report.ps1`: `-ProjectRoot` (mặc định thư mục hiện tại), `-Intent`,
 `-From`/`-To` (`yyyy-MM-dd`, tính cả hai đầu), `-IdleMinutes` (mặc định 30), `-TimeZone`
 (ID Windows hoặc IANA phổ biến), `-OutFile` (ghi Markdown), `-DataFile` (ghi số liệu JSON
-cho dashboard), `-NoKiroSessions`, `-SessionsDir` (mặc định `~/.kiro/sessions`).
+cho dashboard), `-NoKiroSessions`, `-NoClaudeSessions`, `-SessionsDir` (mặc định
+`~/.kiro/sessions`), `-ClaudeProjectsDir` (mặc định `~/.claude/projects`).
 
 Tham số của `render-dashboard.ps1`: `-DataFile` (bắt buộc), `-HtmlFile`, `-PdfFile`,
 `-SummaryFile` (Markdown gạch đầu dòng cho mục "Tóm tắt cho manager"), `-Browser`
@@ -69,29 +81,37 @@ cần internet, không chạy JavaScript.
 
 ## Cách tính
 
-Dữ liệu lấy từ ba nguồn trên máy, chỉ đọc:
+Dữ liệu lấy từ các nguồn trên máy, chỉ đọc:
 
 1. Audit log AI-DLC của mọi intent: `aidlc/spaces/<space>/intents/<intent>/audit/*.md`.
-2. Lịch sử phiên Kiro trong `~/.kiro/sessions`: mỗi tin nhắn, tool call, kết quả tool đều
-   có timestamp. Phiên được gán cho project theo `rootPaths` trong `session.json`.
-3. `aidlc-state.md` của từng intent cho trạng thái hiện tại.
+   Audit này chung cho mọi công cụ, nên luôn là nguồn chính.
+2. Lịch sử phiên Kiro trong `~/.kiro/sessions`. Phiên được gán cho project theo `rootPaths`
+   trong `session.json`.
+3. Lịch sử phiên Claude Code trong `~/.claude/projects/<thư mục mã hóa>/` (file `*.jsonl`
+   của phiên chính và `subagents/*.jsonl`). Thư mục được gán cho project theo trường `cwd`
+   ghi trong phiên (nằm trong thư mục project, kể cả worktree con).
+4. `aidlc-state.md` của từng intent cho trạng thái hiện tại.
 
-Kiro không ghi lúc một phiên chat kết thúc, nên script lấy mọi mốc hoạt động có thật và
-chỉ tính khoảng giữa hai mốc liên tiếp cách nhau không quá `-IdleMinutes` phút. Khoảng
-nghỉ dài hơn (qua đêm, ngày không làm, phiên chat mở mà không dùng) bị bỏ. Mỗi khoảng
-thuộc stage mà workflow chính đang ở lúc đó (theo `STAGE_STARTED` gần nhất). Agent chạy
-song song chỉ tính một lần theo đồng hồ thực.
+Không công cụ nào ghi lúc một phiên chat kết thúc, nên script lấy mọi mốc hoạt động có thật
+(sự kiện audit, tin nhắn, tool call, kết quả tool) và chỉ tính khoảng giữa hai mốc liên tiếp
+cách nhau không quá `-IdleMinutes` phút. Khoảng nghỉ dài hơn (qua đêm, ngày không làm, phiên
+chat mở mà không dùng) bị bỏ. Mỗi khoảng thuộc stage mà workflow chính đang ở lúc đó (theo
+`STAGE_STARTED` gần nhất). Agent chạy song song, hay chạy cùng lúc trên hai công cụ, chỉ tính
+một lần theo đồng hồ thực.
 
 "Có người" là phần thời gian trong vòng `-IdleMinutes` phút trước hoặc sau một lời nhắn
-của người dùng. Phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài).
+của người dùng (tin nhắn người dùng gõ trong Kiro hoặc Claude Code, hoặc sự kiện
+`HUMAN_TURN` trong audit). Phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài).
 
 ## Hạn chế
 
 - Thời gian là ước lượng từ các mốc hoạt động, không phải chấm công.
 - Lượt chạy lẻ một stage (`--single`) được tính vào stage mà workflow chính đang ở.
-- Chỉ đếm được các phiên còn trong `~/.kiro/sessions` của máy đang chạy. Nếu lịch sử
-  bị xóa, báo cáo có dòng cảnh báo và thời gian có thể thấp hơn thực tế.
-- Script đọc định dạng nội bộ của Kiro, không phải API chính thức. Một bản cập nhật
-  Kiro có thể làm script đọc sai; khi đó dùng `-NoKiroSessions` để chỉ dựa vào audit.
+- Chỉ đếm được các phiên còn trên máy đang chạy. Claude Code mặc định xóa phiên cũ hơn
+  30 ngày (`cleanupPeriodDays` trong `settings.json`); nếu lịch sử bị xóa, báo cáo có dòng
+  "Lưu ý" và thời gian có thể thấp hơn thực tế.
+- Mỗi người trong team chỉ thấy phiên của chính mình; audit thì chung cho cả repo.
+- Script đọc định dạng nội bộ của Kiro và Claude Code, không phải API chính thức. Một bản
+  cập nhật có thể làm script đọc sai; khi đó dùng `-NoKiroSessions` hoặc `-NoClaudeSessions`.
 - Bước tính số liệu mất 1–3 phút khi lịch sử phiên lớn.
 - Script chỉ đọc project. Nó chỉ ghi file khi có `-OutFile`, `-DataFile`, `-HtmlFile` hoặc `-PdfFile`.
