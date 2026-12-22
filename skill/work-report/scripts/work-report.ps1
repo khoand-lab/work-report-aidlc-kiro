@@ -416,6 +416,9 @@ function Add-Time([long]$a, [long]$b, [string]$intentLabel, [string]$stage, [int
   if ($a -lt $script:clipStart) { $a = $script:clipStart }
   if ($b -gt $script:clipEnd) { $b = $script:clipEnd }
   if ($b -le $a) { return }
+  # Chỉ tính thời gian trong workflow của intent: từ WORKFLOW_STARTED đến WORKFLOW_COMPLETED.
+  # Trước khi bắt đầu và sau khi hoàn thành (kể cả lúc mở project để lập báo cáo) bị bỏ.
+  if ($stage -eq $OUTSIDE) { return }
   if ($Intent -and $intentLabel -ne $Intent) { return }
   $phase = Get-Phase $stage
   while ($a -lt $b) {
@@ -471,6 +474,22 @@ foreach ($e in $allEvents) {
     'STAGE_SKIPPED'   { $statusOf[$key] = 'Bỏ qua' }
     'STAGE_REVISING'  { if (Test-InPeriod $e.Ticks) { if ($revisions.ContainsKey($key)) { $revisions[$key]++ } else { $revisions[$key] = 1 } } }
   }
+}
+
+# Khoảng workflow của từng intent: WORKFLOW_STARTED đầu tiên đến WORKFLOW_COMPLETED cuối cùng.
+# Nếu sau lần hoàn thành có stage được mở lại (STAGE_STARTED, không phải --single) thì coi là
+# đang chạy.
+$wfStart = @{}; $wfEnd = @{}
+foreach ($e in $allEvents) {
+  if ($e.Event -eq 'WORKFLOW_STARTED' -and -not $wfStart.ContainsKey($e.Intent)) { $wfStart[$e.Intent] = $e.Ticks }
+  elseif ($e.Event -eq 'WORKFLOW_COMPLETED') { $wfEnd[$e.Intent] = $e.Ticks }
+  elseif ($e.Event -eq 'STAGE_STARTED' -and $e.Stage -and -not $e.Single -and $wfEnd.ContainsKey($e.Intent)) { $wfEnd.Remove($e.Intent) }
+}
+function Format-Workflow([string]$lab) {
+  if (-not $wfStart.ContainsKey($lab)) { return '' }
+  $s = "từ {0} {1}" -f (Format-Date $wfStart[$lab]), (Format-Time $wfStart[$lab])
+  if ($wfEnd.ContainsKey($lab)) { return $s + (" đến {0} {1} (đã hoàn thành)" -f (Format-Date $wfEnd[$lab]), (Format-Time $wfEnd[$lab])) }
+  return $s + ' đến nay (đang chạy)'
 }
 
 function Read-State([string]$dir) {
@@ -583,6 +602,8 @@ foreach ($lab in $intentsShown) {
     $pt = $(if ($st['Project Type']) { " ($($st['Project Type']))" } else { '' })
     Add-Line "- Scope: $($st['Scope'])$pt"
   }
+  $wf = Format-Workflow $lab
+  if ($wf) { Add-Line "- Thời gian workflow: $wf" }
   $prog = Format-Progress $st
   if ($prog) { Add-Line "- Stage trong kế hoạch: $prog" }
   if ($st['Current Stage']) { Add-Line "- Phase / stage hiện tại: $($st['Lifecycle Phase']) / $(Get-StageName $st['Current Stage']) ($($st['Status']))" }
@@ -683,6 +704,7 @@ if (-not $NoKiroSessions -and $kiroSessions -gt 0) { $harn.Add("$kiroSessions ph
 if (-not $NoClaudeSessions -and $claudeSessions -gt 0) { $harn.Add("$claudeSessions phiên Claude Code") }
 if ($harn.Count -gt 0) { $src += " và các tin nhắn, lệnh tool trong " + [string]::Join(', ', $harn.ToArray()) + " của project" }
 Add-Line "- Hoạt động gồm $src."
+Add-Line '- Chỉ tính trong thời gian workflow của intent (từ WORKFLOW_STARTED đến WORKFLOW_COMPLETED); việc trước khi bắt đầu và sau khi hoàn thành, kể cả lúc lập báo cáo, không được tính.'
 Add-Line '- Thời gian thuộc stage mà workflow chính đang ở lúc đó (theo sự kiện STAGE_STARTED gần nhất). Agent chạy song song chỉ tính một lần theo đồng hồ thực.'
 Add-Line "- `"Có người`" là phần thời gian trong vòng $IdleMinutes phút trước hoặc sau một lời nhắn của người dùng; phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài)."
 Add-Line '- "Phiên" là một chuỗi hoạt động liền nhau. "Vòng sửa" là số lần stage bị yêu cầu sửa ở approval gate.'
@@ -732,6 +754,7 @@ if ($DataFile) {
       phase = [string]$st['Lifecycle Phase']
       stage = $(if ($st['Current Stage']) { Get-StageName $st['Current Stage'] } else { '' })
       status = [string]$st['Status']; next = [string]$st['Next Action']
+      workflow = (Format-Workflow $lab)
       lastUpdated = $(if ($st['Last Updated']) { try { $lu = ConvertTo-UtcTicks $st['Last Updated']; "$(Format-Date $lu) $(Format-Time $lu)" } catch { '' } } else { '' })
     })
   }

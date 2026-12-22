@@ -390,7 +390,8 @@ foreach ($it in $intents) {
   if ([int]::TryParse([string]$it.completed, [ref]$a) -and [int]::TryParse([string]$it.total, [ref]$b) -and $b -gt 0) {
     $skList = @(Arr $it.skipped)
     $skTxt = $(if ($skList.Count -gt 0) { " · $($skList.Count) bỏ qua ($(Esc ([string]::Join(', ', $skList))))" } else { '' })
-    W "<div class='progress'><span style='width:$(N ($a / $b * 100))%'></span></div><div class='notes' style='margin-top:4px'>$a / $b stage trong kế hoạch đã xong$skTxt · cập nhật lần cuối $(Esc $it.lastUpdated)</div>"
+    $wfTxt = $(if ($it.workflow) { " · workflow $(Esc $it.workflow)" } else { '' })
+    W "<div class='progress'><span style='width:$(N ($a / $b * 100))%'></span></div><div class='notes' style='margin-top:4px'>$a / $b stage trong kế hoạch đã xong$skTxt$wfTxt</div>"
   }
   W "</section>"
 }
@@ -458,6 +459,7 @@ if ($total -gt 0) {
 # Cách tính
 W "<section class='card notes'><h2 style='color:var(--ink)'>Cách tính</h2><ul>"
 W "<li>Chỉ tính khoảng giữa hai hoạt động liên tiếp (sự kiện audit AI-DLC, tin nhắn và lệnh tool trong phiên chat Kiro hoặc Claude Code) cách nhau không quá $($d.idleMinutes) phút. Khoảng nghỉ dài hơn (qua đêm, ngày không làm, phiên chat mở mà không dùng) bị bỏ.</li>"
+W "<li>Chỉ tính trong thời gian workflow của intent (từ lúc bắt đầu đến lúc hoàn thành); việc trước khi bắt đầu và sau khi hoàn thành, kể cả lúc lập báo cáo, không được tính.</li>"
 W "<li>Thời gian thuộc stage mà workflow chính đang ở lúc đó. Agent chạy song song chỉ tính một lần theo đồng hồ thực.</li>"
 W "<li>&quot;Có người&quot; là phần thời gian trong vòng $($d.idleMinutes) phút trước hoặc sau một lời nhắn của người dùng; phần còn lại là AI tự chạy (chế độ autonomous, sub-agent chạy dài). Một ngày trên 12 giờ thường do AI chạy qua đêm.</li>"
 W "<li>&quot;Phiên&quot; là một chuỗi hoạt động liền nhau. &quot;Vòng sửa&quot; là số lần stage bị yêu cầu sửa ở approval gate.</li>"
