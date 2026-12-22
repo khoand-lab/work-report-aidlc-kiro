@@ -61,7 +61,7 @@ cho dashboard), `-NoKiroSessions`, `-NoClaudeSessions`, `-SessionsDir` (mặc đ
 `~/.kiro/sessions`), `-ClaudeProjectsDir` (mặc định `~/.claude/projects`).
 
 Tham số của `render-dashboard.ps1`: `-DataFile` (bắt buộc), `-HtmlFile`, `-PdfFile`,
-`-SummaryFile` (Markdown gạch đầu dòng cho mục "Tóm tắt cho manager"), `-Browser`
+`-SummaryFile` (Markdown gạch đầu dòng cho mục "Tóm tắt cho manager"), `-ScopeFile` (Markdown cho mục "Nội dung công việc": các tiêu đề `## `, dòng `- <tên unit>: <mô tả>` được ghép vào bảng Unit), `-Browser`
 (đường dẫn Edge/Chrome nếu không tự tìm được).
 
 ## Nội dung báo cáo
@@ -70,6 +70,7 @@ Tham số của `render-dashboard.ps1`: `-DataFile` (bắt buộc), `-HtmlFile`,
 - Tổng thời gian làm việc thực tế, tách phần có người tương tác và phần AI tự chạy.
 - Trạng thái hiện tại từ `aidlc-state.md`: số stage đã xong trên kế hoạch, stage bị bỏ
   qua, phase và stage hiện tại, bước tiếp theo.
+- Nội dung công việc: mục tiêu intent, các Unit of work và kế hoạch Bolt. Agent viết vắn tắt từ `requirements.md`, `unit-of-work.md`, `bolt-plan.md`; script dựng bảng Unit từ khối `units:` (phụ thuộc, stage xong gần nhất, ngày code vào `main` lần đầu, ngày sửa lại lần cuối).
 - Bảng theo phase và theo stage: từ ngày, đến ngày, số ngày làm việc, thời gian, tỷ lệ,
   số vòng sửa ở approval gate.
 - Bảng theo ngày: giờ bắt đầu, giờ kết thúc, số phiên, thời gian, các stage chính.

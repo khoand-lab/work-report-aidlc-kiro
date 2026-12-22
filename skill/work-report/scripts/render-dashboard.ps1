@@ -14,6 +14,11 @@
   (Tùy chọn) File Markdown đơn giản chứa phần "Tóm tắt cho manager": dòng "- " là gạch
   đầu dòng, "  - " là gạch đầu dòng con, **đậm** và `code` được hiển thị.
 
+.PARAMETER ScopeFile
+  (Tùy chọn) File Markdown cho mục "Nội dung công việc": mỗi tiêu đề "## ..." là một mục con.
+  Trong mục có các dòng "- <tên unit>: <mô tả>" (tên khớp khối units:), các dòng đó được ghép
+  vào bảng Unit of work. Không có file này thì bảng Unit vẫn hiện, không có cột mô tả.
+
 .PARAMETER HtmlFile
   Đường dẫn file HTML dashboard cần ghi.
 
@@ -30,6 +35,7 @@
 param(
   [Parameter(Mandatory = $true)][string]$DataFile,
   [string]$SummaryFile,
+  [string]$ScopeFile,
   [string]$HtmlFile,
   [string]$PdfFile,
   [string]$Browser
@@ -66,6 +72,11 @@ function Get-NiceStep([double]$max, [int]$target) {
   return $m * $mag
 }
 function Parse-Iso([string]$s) { return [DateTime]::ParseExact($s, 'yyyy-MM-dd', $inv) }
+# File vừa được công cụ ghi file của agent tạo đôi khi chưa thấy ngay; chờ tối đa 5 giây.
+function Wait-File([string]$p) {
+  for ($i = 0; $i -lt 20; $i++) { if (Test-Path $p) { return $true }; Start-Sleep -Milliseconds 250 }
+  return (Test-Path $p)
+}
 function Inline([string]$s) {
   $e = Esc $s
   $e = [regex]::Replace($e, '\*\*(.+?)\*\*', '<strong>$1</strong>')
@@ -284,6 +295,10 @@ header.top .meta { text-align:right; color:var(--muted); font-size:12px; }
 .summary li { margin:3px 0; }
 .summary li.sub { margin-left:16px; list-style: circle; }
 .summary p { margin:4px 0; }
+.card.flow { break-inside: auto; page-break-inside: auto; }
+.card h3 { font-size:13.5px; margin:12px 0 6px; color:var(--accent); }
+.card h3:first-of-type { margin-top:2px; }
+.muted-u { color:var(--muted); font-size:10.5px; }
 code { background:#f1f5f9; padding:0 3px; border-radius:3px; font-size:12px; }
 .status { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; }
 .status div .k { color:var(--muted); font-size:11.5px; }
@@ -364,7 +379,7 @@ W "</section>"
 
 # Tóm tắt
 if ($SummaryFile) {
-  if (-not (Test-Path $SummaryFile)) { throw "Không tìm thấy -SummaryFile: $SummaryFile" }
+  if (-not (Wait-File $SummaryFile)) { throw "Không tìm thấy -SummaryFile: $SummaryFile" }
   W "<section class='card summary'><h2>Tóm tắt cho manager</h2><ul>"
   $plain = New-Object System.Collections.Generic.List[string]
   foreach ($line in [IO.File]::ReadAllLines((Resolve-Path $SummaryFile).Path, $utf8)) {
@@ -376,6 +391,77 @@ if ($SummaryFile) {
   W "</ul>"
   foreach ($p in $plain) { W "<p>$(Inline $p)</p>" }
   W "</section>"
+}
+
+# Nội dung công việc: mục tiêu intent, Unit of work, kế hoạch
+function Get-UnitTable($unitList, [hashtable]$desc) {
+  $o = New-Object System.Text.StringBuilder
+  $hasDesc = ($desc.Count -gt 0)
+  [void]$o.Append("<table><thead><tr><th>#</th><th>Unit</th>")
+  if ($hasDesc) { [void]$o.Append('<th>Nội dung</th>') }
+  [void]$o.Append("<th>Phụ thuộc</th><th>Tiến độ</th></tr></thead><tbody>")
+  foreach ($u in $unitList) {
+    $dsc = ''
+    if ($desc.ContainsKey([string]$u.name)) { $dsc = $desc[[string]$u.name] } elseif ($desc.ContainsKey(([string]$u.short).ToLowerInvariant())) { $dsc = $desc[([string]$u.short).ToLowerInvariant()] }
+    $dep = @(Arr $u.dependsOn)
+    $depTxt = $(if ($dep.Count -gt 0) { Esc ([string]::Join(', ', $dep)) } else { '—' })
+    if ($u.codeDone) { $prog = "<span class='badge done'>Code xong $(Esc $u.codeDone)</span>"; if ($u.codeLast) { $prog += "<div class='muted-u'>sửa lại lần cuối $(Esc $u.codeLast)</div>" } }
+    elseif ($u.lastStage) { $prog = "<span class='badge doing'>Xong $(Esc $u.lastStage)</span>" }
+    else { $prog = "<span class='badge skip'>Chưa bắt đầu</span>" }
+    [void]$o.Append("<tr><td class='nw'><b>$(Esc $u.short)</b></td><td class='nw'>$(Esc $u.name)<div class='muted-u'>$(Esc $u.kind)</div></td>")
+    if ($hasDesc) { [void]$o.Append("<td>$(Inline $dsc)</td>") }
+    [void]$o.Append("<td>$depTxt</td><td class='nw'>$prog</td></tr>")
+  }
+  [void]$o.Append('</tbody></table>')
+  return $o.ToString()
+}
+function Get-ListHtml($lines) {
+  $o = New-Object System.Text.StringBuilder
+  $open = $false
+  foreach ($line in $lines) {
+    if ($line -match '^(\s{2,})[-*]\s+(.*)$') { if (-not $open) { [void]$o.Append('<ul>'); $open = $true }; [void]$o.Append("<li class='sub'>$(Inline $Matches[2])</li>") }
+    elseif ($line -match '^[-*]\s+(.*)$') { if (-not $open) { [void]$o.Append('<ul>'); $open = $true }; [void]$o.Append("<li>$(Inline $Matches[1])</li>") }
+    elseif ($line.Trim()) { if ($open) { [void]$o.Append('</ul>'); $open = $false }; [void]$o.Append("<p>$(Inline $line.Trim())</p>") }
+  }
+  if ($open) { [void]$o.Append('</ul>') }
+  return $o.ToString()
+}
+$allUnits = New-Object System.Collections.Generic.List[object]
+foreach ($it in $intents) { foreach ($u in (Arr $it.units)) { $allUnits.Add($u) } }
+$unitKeys = @{}
+foreach ($u in $allUnits) { $unitKeys[[string]$u.name] = $true; $unitKeys[([string]$u.short).ToLowerInvariant()] = $true }
+$unitsShown = $false
+if ($ScopeFile) {
+  if (-not (Wait-File $ScopeFile)) { throw "Không tìm thấy -ScopeFile: $ScopeFile" }
+  $sections = New-Object System.Collections.Generic.List[object]
+  $cur = [pscustomobject]@{ Title = ''; Lines = (New-Object System.Collections.Generic.List[string]) }
+  $sections.Add($cur)
+  foreach ($line in [IO.File]::ReadAllLines((Resolve-Path $ScopeFile).Path, $utf8)) {
+    if ($line -match '^#{1,3}\s+(.*)$') {
+      $cur = [pscustomobject]@{ Title = $Matches[1].Trim(); Lines = (New-Object System.Collections.Generic.List[string]) }
+      $sections.Add($cur)
+    } else { $cur.Lines.Add($line) }
+  }
+  W "<section class='card flow summary'><h2>Nội dung công việc</h2>"
+  foreach ($sec in $sections) {
+    if (-not $sec.Title -and -not (@($sec.Lines | Where-Object { $_.Trim() })).Count) { continue }
+    # Mục Unit: các dòng "- <unit>: <mô tả>" khớp tên Unit được ghép vào bảng Unit.
+    $desc = @{}; $rest = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $sec.Lines) {
+      if ($line -match '^[-*]\s+`?([A-Za-z0-9_-]+)`?\s*[:：–-]\s+(.*)$' -and $unitKeys.ContainsKey($Matches[1].ToLowerInvariant())) { $desc[$Matches[1].ToLowerInvariant()] = $Matches[2] }
+      else { $rest.Add($line) }
+    }
+    if ($sec.Title) { W "<h3>$(Inline $sec.Title)</h3>" }
+    if ($desc.Count -gt 0) {
+      W (Get-ListHtml $rest)
+      W (Get-UnitTable $allUnits $desc)
+      $unitsShown = $true
+    } else { W (Get-ListHtml $rest) }
+  }
+  W "</section>"
+}
+if (-not $unitsShown -and $allUnits.Count -gt 0) {
+  W "<section class='card flow'><h2>Unit of work<small>$($allUnits.Count) Unit</small></h2>$(Get-UnitTable $allUnits @{})</section>"
 }
 
 # Trạng thái
@@ -404,7 +490,7 @@ if ($total -gt 0) {
   foreach ($p in $phases) {
     W '<tr>'
     if ($d.multiIntent) { W "<td>$(Esc $p.intent)</td>" }
-    W "<td><span class='dot' style='background:$(Get-Color $p.phase)'></span>$(Esc (Get-PhaseLabel $p.phase))</td><td class='nw'>$(Esc $p.from) – $(Esc $p.to)</td><td class='num'>$($p.days)</td><td class='num'><b>$(Esc (Fmt-Min $p.min))</b></td><td class='num'>$(Esc (Fmt-Min $p.humanMin))</td><td class='num'>$(Pct $p.min $total)</td></tr>"
+    W "<td class='nw'><span class='dot' style='background:$(Get-Color $p.phase)'></span>$(Esc (Get-PhaseLabel $p.phase))</td><td class='nw'>$(Esc $p.from) – $(Esc $p.to)</td><td class='num'>$($p.days)</td><td class='num'><b>$(Esc (Fmt-Min $p.min))</b></td><td class='num'>$(Esc (Fmt-Min $p.humanMin))</td><td class='num'>$(Pct $p.min $total)</td></tr>"
   }
   W "</tbody></table></div></div></section>"
 

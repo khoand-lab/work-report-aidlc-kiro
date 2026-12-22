@@ -10,7 +10,7 @@ và lịch sử phiên chat trên máy: Kiro (`~/.kiro/sessions`) và Claude Cod
 (`~/.claude/projects`). Project chạy xen kẽ hai công cụ vẫn được tính đủ. Có ba dạng đầu ra:
 
 - Markdown trong chat (luôn có).
-- Dashboard HTML có biểu đồ: thẻ KPI, donut theo phase, thanh theo stage (có người / AI tự
+- Dashboard HTML có biểu đồ: thẻ KPI, nội dung công việc (mục tiêu intent, bảng Unit of work kèm tiến độ, kế hoạch), donut theo phase, thanh theo stage (có người / AI tự
   chạy, số vòng sửa), timeline stage theo lịch, cột theo ngày kèm đường lũy kế, bảng chi tiết.
 - PDF A4 in từ dashboard đó (cần Microsoft Edge hoặc Google Chrome; Windows có sẵn Edge).
 
@@ -61,6 +61,22 @@ phiên Kiro hay Claude Code thay cho script.
 ## Bước 2: Trình bày trong chat
 
 - Dán nguyên báo cáo Markdown script in ra. Không tự tính lại, làm tròn lại hay thêm số.
+- Ngay sau phần tóm tắt (xem dưới), viết mục "Nội dung công việc" cho từng intent trong báo
+  cáo, đọc từ record của intent `aidlc/spaces/<space>/intents/<intent>/`. Chỉ đọc phần đầu và
+  các tiêu đề của file lớn; không cần đọc hết. Gồm ba phần, mỗi phần ghi tên file làm nguồn:
+  - **Mục tiêu intent** (2–4 câu, cộng tối đa 3 gạch đầu dòng): vấn đề cần giải quyết, sản
+    phẩm làm ra, thước đo thành công, công nghệ chính. Nguồn: phần đầu
+    `inception/requirements-analysis/requirements.md` (mục phân tích mục tiêu), nếu không có
+    thì `project-description.json` hoặc `ideation/intent-capture/`.
+  - **Unit of work**: một dòng cho mỗi Unit có trong bảng "Unit of work" của script, dạng
+    `- <tên unit>: <mô tả ≤ 20 chữ>`, giữ đúng tên unit (vd. `u1-auth-foundation`). Nguồn:
+    dòng "Mô tả" của từng Unit trong `inception/units-generation/unit-of-work.md`. Không tự
+    thêm tiến độ: tiến độ đã có trong bảng của script.
+  - **Kế hoạch** (3–5 gạch đầu dòng): số Bolt, số đợt, nguyên tắc xếp thứ tự, các rủi ro
+    được kiểm sớm, tiêu chí xong chung. Nguồn: `inception/delivery-planning/bolt-plan.md` và
+    `risk-and-sequencing-rationale.md`.
+  - Thiếu artifact nào (scope bỏ qua stage đó) thì ghi một dòng "Không có <tên file>" cho phần
+    đó, không suy đoán.
 - Trước các bảng, viết đoạn "Tóm tắt cho manager" 3–5 gạch đầu dòng:
   - tiến độ: phase/stage hiện tại, số stage đã xong và stage bị bỏ qua, lấy từ mục
     "Trạng thái hiện tại";
@@ -80,12 +96,15 @@ phiên Kiro hay Claude Code thay cho script.
 1. Ghi đúng đoạn "Tóm tắt cho manager" vừa viết ở bước 2 vào `<tmp>\work-report-summary.md`
    bằng công cụ ghi file. Mỗi ý một dòng bắt đầu bằng `- `, ý con bắt đầu bằng hai dấu cách
    rồi `- `; được dùng `**đậm**` và `` `code` ``.
+   Ghi mục "Nội dung công việc" vào `<tmp>\work-report-scope.md`, mỗi phần mở đầu bằng một
+   dòng tiêu đề `## ` (`## Mục tiêu intent`, `## Unit of work`, `## Kế hoạch`); dòng
+   `- <tên unit>: <mô tả>` trong phần Unit được ghép vào bảng Unit trên dashboard.
 2. Chạy (thay `<ngày>` bằng ngày hôm nay dạng `yyyy-MM-dd`; bỏ `-HtmlFile` hoặc `-PdfFile`
    nếu người dùng chỉ cần một dạng; macOS/Linux dùng `pwsh -NoProfile -NonInteractive -File`
    và dấu `/`):
 
 ```
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<skill-dir>\scripts\render-dashboard.ps1" -DataFile "<tmp>\work-report-data.json" -SummaryFile "<tmp>\work-report-summary.md" -HtmlFile "<workspace-root>\reports\work-report-<ngày>.html" -PdfFile "<workspace-root>\reports\work-report-<ngày>.pdf"
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<skill-dir>\scripts\render-dashboard.ps1" -DataFile "<tmp>\work-report-data.json" -SummaryFile "<tmp>\work-report-summary.md" -ScopeFile "<tmp>\work-report-scope.md" -HtmlFile "<workspace-root>\reports\work-report-<ngày>.html" -PdfFile "<workspace-root>\reports\work-report-<ngày>.pdf"
 ```
 
 3. Báo người dùng đường dẫn các file đã tạo (script in ra "Đã ghi ..."). Không dán nội dung
@@ -100,7 +119,7 @@ Nếu người dùng đổi kỳ báo cáo, intent hay ngưỡng nghỉ, chạy 
 - "Không có intent ...": báo lại danh sách intent script in ra và hỏi người dùng chọn.
 - Lỗi đọc file phiên Kiro hoặc Claude Code: chạy lại bước 1 với `-NoKiroSessions` hoặc
   `-NoClaudeSessions` tương ứng và nói rõ phần số liệu bị bỏ.
-- "Không tìm thấy -SummaryFile" ngay sau khi vừa ghi file: chạy lại lệnh một lần.
+- "Không tìm thấy -SummaryFile" / "-ScopeFile" ngay sau khi vừa ghi file: chạy lại lệnh một lần.
 - "Không tìm thấy Microsoft Edge hoặc Google Chrome": hỏi người dùng đường dẫn trình duyệt
   rồi chạy lại với `-Browser "<đường dẫn>"`, hoặc chỉ tạo HTML và hướng dẫn mở file rồi
   dùng Print → Save as PDF.

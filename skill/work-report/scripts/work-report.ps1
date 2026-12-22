@@ -240,7 +240,7 @@ if (Test-Path $spacesDir) {
           if (-not $seen.Add($key)) { continue }
           $allEvents.Add([pscustomobject]@{
             Ticks = $ticks; Seq = $seq; Intent = $label; Event = $ev; Stage = $stage; Unit = $unit; File = $file
-            Single = ((Get-Field $block 'Workflow') -like 'single-stage*'); Origin = (Get-Field $block 'Origin')
+            Single = ((Get-Field $block 'Workflow') -like 'single-stage*'); Origin = (Get-Field $block 'Origin'); Bolt = (Get-Field $block 'Bolt slug')
           })
           $seq++
         }
@@ -492,6 +492,88 @@ function Format-Workflow([string]$lab) {
   return $s + ' đến nay (đang chạy)'
 }
 
+# Danh sách Unit of work: khối YAML `units:` (name, kind, depends_on) trong các file của
+# stage units-generation; đây là nguồn engine dùng để dựng thứ tự Unit.
+function Read-Units([string]$dir) {
+  $list = New-Object System.Collections.Generic.List[object]
+  $ug = Join-Path $dir 'inception/units-generation'
+  if (-not (Test-Path $ug)) { return , $list.ToArray() }
+  $files = @(Get-ChildItem $ug -Filter '*.md' -File | Sort-Object { if ($_.Name -like '*dependency*') { 0 } else { 1 } }, Name)
+  foreach ($f in $files) {
+    foreach ($fm in [regex]::Matches((Read-Text $f.FullName), '(?s)```ya?ml[^\n]*\n(.*?)```')) {
+      $body = $fm.Groups[1].Value
+      if ($body -notmatch '(?m)^units:\s*$') { continue }
+      $cur = $null
+      foreach ($ln in ($body -split '\r?\n')) {
+        if ($ln -match '^\s*#') { continue }
+        if ($ln -match '^\s*-\s*name:\s*(\S+)') {
+          $cur = [ordered]@{ name = $Matches[1].Trim('"', "'"); kind = ''; dependsOn = [string[]]@() }
+          $list.Add($cur); continue
+        }
+        if (-not $cur) { continue }
+        if ($ln -match '^\s*kind:\s*(\S+)') { $cur.kind = $Matches[1].Trim('"', "'") }
+        elseif ($ln -match '^\s*depends_on:\s*\[(.*)\]') {
+          $cur.dependsOn = [string[]]@($Matches[1] -split ',' | ForEach-Object { $_.Trim().Trim('"', "'") } | Where-Object { $_ })
+        }
+      }
+      if ($list.Count -gt 0) { return , $list.ToArray() }
+    }
+  }
+  return , $list.ToArray()
+}
+function Get-UnitShort([string]$name) {
+  if ($name -match '^u(\d+)-') { return 'U' + $Matches[1] }
+  return $name
+}
+# Tiến độ từng Unit qua các stage per-unit: stage xong gần nhất và lúc Code Generation xong.
+$UNIT_STAGES = @('functional-design', 'nfr-requirements', 'nfr-design', 'infrastructure-design', 'code-generation')
+# "Code xong" là lần đầu code của Unit vào main (WORKTREE_MERGED của Bolt mang tên Unit, hoặc
+# UNIT_COMPLETED ở code-generation nếu không có merge); "Sửa lại lần cuối" là lần code-generation
+# hoặc merge muộn nhất (vd. loop-back sửa lỗi sau Build and Test).
+$unitLast = @{}; $unitCode = @{}; $unitCodeLast = @{}; $unitFirst = @{}
+function Add-UnitCode([string]$k, [long]$t) {
+  if (-not $script:unitCode.ContainsKey($k) -or $t -lt $script:unitCode[$k]) { $script:unitCode[$k] = $t }
+  if (-not $script:unitCodeLast.ContainsKey($k) -or $t -gt $script:unitCodeLast[$k]) { $script:unitCodeLast[$k] = $t }
+}
+$boltToUnit = @{}
+foreach ($lab in $intentInfo.Keys) {
+  foreach ($u in (Read-Units $intentInfo[$lab].Dir)) {
+    $boltToUnit[$lab + "`t" + $u.name] = $u.name
+    if ($u.name -match '^(u\d+)-') { $boltToUnit[$lab + "`tprefix:" + $Matches[1]] = $u.name }
+  }
+}
+foreach ($e in $allEvents) {
+  if ($e.Event -eq 'WORKTREE_MERGED' -and $e.Bolt) {
+    $un = $boltToUnit[$e.Intent + "`t" + $e.Bolt]
+    if (-not $un -and $e.Bolt -match '^(u\d+)-') { $un = $boltToUnit[$e.Intent + "`tprefix:" + $Matches[1]] }
+    if ($un) { Add-UnitCode ($e.Intent + "`t" + $un) $e.Ticks }
+    continue
+  }
+  if (-not $e.Unit -or -not $e.Stage) { continue }
+  $k = $e.Intent + "`t" + $e.Unit
+  if ($e.Event -eq 'UNIT_STARTED' -and -not $unitFirst.ContainsKey($k)) { $unitFirst[$k] = $e.Ticks }
+  if ($e.Event -ne 'UNIT_COMPLETED') { continue }
+  $i = [Array]::IndexOf($UNIT_STAGES, $e.Stage)
+  if ($i -lt 0) { continue }
+  if (-not $unitLast.ContainsKey($k) -or $i -ge [Array]::IndexOf($UNIT_STAGES, $unitLast[$k])) { $unitLast[$k] = $e.Stage }
+  if ($e.Stage -eq 'code-generation') { Add-UnitCode $k $e.Ticks }
+}
+function Get-UnitRows([string]$lab) {
+  $rows = New-Object System.Collections.Generic.List[object]
+  foreach ($u in (Read-Units $intentInfo[$lab].Dir)) {
+    $k = $lab + "`t" + $u.name
+    $rows.Add([ordered]@{
+      name = $u.name; short = (Get-UnitShort $u.name); kind = $u.kind
+      dependsOn = [string[]]@($u.dependsOn | ForEach-Object { Get-UnitShort $_ })
+      lastStage = $(if ($unitLast.ContainsKey($k)) { Get-StageName $unitLast[$k] } else { '' })
+      codeDone = $(if ($unitCode.ContainsKey($k)) { Format-Date $unitCode[$k] } else { '' })
+      codeLast = $(if ($unitCodeLast.ContainsKey($k) -and (Format-Date $unitCodeLast[$k]) -ne (Format-Date $unitCode[$k])) { Format-Date $unitCodeLast[$k] } else { '' })
+      started = $(if ($unitFirst.ContainsKey($k)) { Format-Date $unitFirst[$k] } else { '' })
+    })
+  }
+  return , $rows.ToArray()
+}
+
 function Read-State([string]$dir) {
   $p = Join-Path $dir 'aidlc-state.md'
   $r = @{}
@@ -611,6 +693,26 @@ foreach ($lab in $intentsShown) {
   if ($st['Last Updated']) {
     try { $lu = ConvertTo-UtcTicks $st['Last Updated']; Add-Line ("- Cập nhật lần cuối: {0} {1}" -f (Format-Date $lu), (Format-Time $lu)) } catch { }
   }
+}
+
+foreach ($lab in $intentsShown) {
+  $units = Get-UnitRows $lab
+  if ($units.Count -eq 0) { continue }
+  $doneU = @($units | Where-Object { $_.codeDone }).Count
+  Add-Line ''
+  Add-Line "## Unit of work: $lab"
+  Add-Line ''
+  Add-Line "- $($units.Count) Unit, $doneU Unit đã xong Code Generation (nguồn: khối ``units:`` trong ``inception/units-generation/``)."
+  Add-Line ''
+  $rows = New-Object System.Collections.Generic.List[object]
+  foreach ($u in $units) {
+    $dep = $(if (@($u.dependsOn).Count -gt 0) { [string]::Join(', ', @($u.dependsOn)) } else { '—' })
+    $ls = $(if ($u.lastStage) { $u.lastStage } else { 'Chưa bắt đầu' })
+    $cd = $(if ($u.codeDone) { $u.codeDone } else { '—' })
+    $cl = $(if ($u.codeLast) { $u.codeLast } else { '—' })
+    $rows.Add(@($u.short, $u.name, $u.kind, $dep, $ls, $cd, $cl))
+  }
+  Add-Table @('#', 'Unit', 'Kind', 'Phụ thuộc', 'Stage xong gần nhất', 'Code xong ngày', 'Sửa lại lần cuối') $rows
 }
 
 if ($grandTotal -gt 0) {
@@ -755,6 +857,7 @@ if ($DataFile) {
       stage = $(if ($st['Current Stage']) { Get-StageName $st['Current Stage'] } else { '' })
       status = [string]$st['Status']; next = [string]$st['Next Action']
       workflow = (Format-Workflow $lab)
+      units = (Get-UnitRows $lab)
       lastUpdated = $(if ($st['Last Updated']) { try { $lu = ConvertTo-UtcTicks $st['Last Updated']; "$(Format-Date $lu) $(Format-Time $lu)" } catch { '' } } else { '' })
     })
   }
